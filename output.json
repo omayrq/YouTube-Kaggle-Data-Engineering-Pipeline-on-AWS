@@ -1,0 +1,1 @@
+{"statusCode": 200, "body": "{\"message\": \"YouTube data extraction completed successfully!\", \"bucket\": \"youtube-datapipe-bronze-528582359305\", \"key\": \"youtube_api/raw_yt_data_20260713_142803.json\", \"item_count\": 5}"}

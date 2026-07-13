@@ -1,0 +1,316 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'YouTube and Kaggle Data Engineering Pipeline Stack'
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: youtube-datapipe
+    Description: Prefix name for resources and S3 buckets
+  AlertEmail:
+    Type: String
+    Default: datapipe-alerts@example.com
+    Description: Email address to send alerts if data quality validation fails
+  YoutubeApiKey:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: (Optional) YouTube Data API v3 key. If omitted, mock data will be generated.
+
+Resources:
+  # ==========================================
+  # 1. IAM Roles
+  # ==========================================
+  
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-lambda-role"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: S3AndSnsAccessPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub "arn:aws:s3:::${ProjectName}-bronze-${AWS::AccountId}"
+                  - !Sub "arn:aws:s3:::${ProjectName}-bronze-${AWS::AccountId}/*"
+                  - !Sub "arn:aws:s3:::${ProjectName}-silver-${AWS::AccountId}"
+                  - !Sub "arn:aws:s3:::${ProjectName}-silver-${AWS::AccountId}/*"
+                  - !Sub "arn:aws:s3:::${ProjectName}-gold-${AWS::AccountId}"
+                  - !Sub "arn:aws:s3:::${ProjectName}-gold-${AWS::AccountId}/*"
+                  - !Sub "arn:aws:s3:::${ProjectName}-deploy-${AWS::AccountId}"
+                  - !Sub "arn:aws:s3:::${ProjectName}-deploy-${AWS::AccountId}/*"
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref DqAlertTopic
+
+  GlueServiceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-glue-role"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: glue.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole
+      Policies:
+        - PolicyName: GlueS3MetastorePolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub "arn:aws:s3:::${ProjectName}-bronze-${AWS::AccountId}"
+                  - !Sub "arn:aws:s3:::${ProjectName}-bronze-${AWS::AccountId}/*"
+                  - !Sub "arn:aws:s3:::${ProjectName}-silver-${AWS::AccountId}"
+                  - !Sub "arn:aws:s3:::${ProjectName}-silver-${AWS::AccountId}/*"
+                  - !Sub "arn:aws:s3:::${ProjectName}-gold-${AWS::AccountId}"
+                  - !Sub "arn:aws:s3:::${ProjectName}-gold-${AWS::AccountId}/*"
+                  - !Sub "arn:aws:s3:::${ProjectName}-deploy-${AWS::AccountId}"
+                  - !Sub "arn:aws:s3:::${ProjectName}-deploy-${AWS::AccountId}/*"
+              - Effect: Allow
+                Action:
+                  - iam:PassRole
+                Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/${ProjectName}-glue-role"
+
+  # ==========================================
+  # 2. S3 Storage Buckets
+  # ==========================================
+
+  # Bronze Bucket for raw data
+  BronzeBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: RawToParquetLambdaPermission
+    Properties:
+      BucketName: !Sub "${ProjectName}-bronze-${AWS::AccountId}"
+      NotificationConfiguration:
+        LambdaConfigurations:
+          - Event: 's3:ObjectCreated:*'
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: youtube_api/
+                  - Name: suffix
+                    Value: .json
+            Function: !GetAtt RawToParquetLambda.Arn
+
+  # Silver Bucket for cleaned parquet data
+  SilverBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: DqValidatorLambdaPermission
+    Properties:
+      BucketName: !Sub "${ProjectName}-silver-${AWS::AccountId}"
+      NotificationConfiguration:
+        LambdaConfigurations:
+          - Event: 's3:ObjectCreated:*'
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: suffix
+                    Value: .parquet
+            Function: !GetAtt DqValidatorLambda.Arn
+
+  # Gold Bucket for aggregated data
+  GoldBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${ProjectName}-gold-${AWS::AccountId}"
+
+  # ==========================================
+  # 3. Notification (SNS)
+  # ==========================================
+
+  DqAlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${ProjectName}-dq-alerts"
+      Subscription:
+        - Endpoint: !Ref AlertEmail
+          Protocol: email
+
+  # ==========================================
+  # 4. Lambda Functions
+  # ==========================================
+
+  # YouTube API raw data extractor
+  YtExtractorLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-yt-extractor"
+      Runtime: python3.10
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Code:
+        S3Bucket: !Sub "${ProjectName}-deploy-${AWS::AccountId}"
+        S3Key: lambda/yt_extractor.zip
+      Timeout: 120
+      MemorySize: 256
+      Environment:
+        Variables:
+          BRONZE_BUCKET: !Sub "${ProjectName}-bronze-${AWS::AccountId}"
+          YOUTUBE_API_KEY: !Ref YoutubeApiKey
+
+  # raw to parquet Lambda (Triggered by S3 upload in youtube_api/ raw folder)
+  RawToParquetLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-raw-to-parquet"
+      Runtime: python3.10
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Code:
+        S3Bucket: !Sub "${ProjectName}-deploy-${AWS::AccountId}"
+        S3Key: lambda/raw_to_parquet.zip
+      Timeout: 120
+      MemorySize: 512
+      Layers:
+        - arn:aws:lambda:us-east-1:336392948345:layer:AWSSDKPandas-Python310:12
+      Environment:
+        Variables:
+          SILVER_BUCKET: !Sub "${ProjectName}-silver-${AWS::AccountId}"
+
+  # Data Quality validation Lambda (Triggered by S3 upload in silver bucket)
+  DqValidatorLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-dq-validator"
+      Runtime: python3.10
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Code:
+        S3Bucket: !Sub "${ProjectName}-deploy-${AWS::AccountId}"
+        S3Key: lambda/dq_validator.zip
+      Timeout: 60
+      MemorySize: 256
+      Layers:
+        - arn:aws:lambda:us-east-1:336392948345:layer:AWSSDKPandas-Python310:12
+      Environment:
+        Variables:
+          SNS_TOPIC_ARN: !Ref DqAlertTopic
+
+  # ==========================================
+  # 5. Lambda Permissions (Allow S3 Invocation)
+  # ==========================================
+
+  RawToParquetLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt RawToParquetLambda.Arn
+      Principal: s3.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub "arn:aws:s3:::${ProjectName}-bronze-${AWS::AccountId}"
+
+  DqValidatorLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt DqValidatorLambda.Arn
+      Principal: s3.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub "arn:aws:s3:::${ProjectName}-silver-${AWS::AccountId}"
+
+  # ==========================================
+  # 6. Glue Data Catalog
+  # ==========================================
+
+  GlueDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: youtube_gold_db
+        Description: Glue Database for reporting and analytics (Gold Layer)
+
+  # ==========================================
+  # 7. Glue ETL Jobs
+  # ==========================================
+
+  # Job for Kaggle CSV to Parquet conversion
+  KaggleBronzeToSilverJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub "${ProjectName}-kaggle-csv-to-parquet"
+      Role: !GetAtt GlueServiceRole.Arn
+      GlueVersion: '4.0'
+      Command:
+        Name: glueetl
+        ScriptLocation: !Sub "s3://${ProjectName}-deploy-${AWS::AccountId}/glue/kaggle_etl.py"
+        PythonVersion: '3'
+      DefaultArguments:
+        "--job-language": "python"
+        "--job-bookmark-option": "job-bookmark-disable"
+        "--enable-glue-datacatalog": "true"
+        "--BRONZE_BUCKET": !Sub "${ProjectName}-bronze-${AWS::AccountId}"
+        "--SILVER_BUCKET": !Sub "${ProjectName}-silver-${AWS::AccountId}"
+      MaxRetries: 0
+      NumberOfWorkers: 2
+      WorkerType: G.1X
+      Timeout: 15
+
+  # Job for Aggregating Silver into Gold reporting tables
+  GoldAggregationJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub "${ProjectName}-gold-aggregation"
+      Role: !GetAtt GlueServiceRole.Arn
+      GlueVersion: '4.0'
+      Command:
+        Name: glueetl
+        ScriptLocation: !Sub "s3://${ProjectName}-deploy-${AWS::AccountId}/glue/gold_aggregation_etl.py"
+        PythonVersion: '3'
+      DefaultArguments:
+        "--job-language": "python"
+        "--job-bookmark-option": "job-bookmark-disable"
+        "--enable-glue-datacatalog": "true"
+        "--SILVER_BUCKET": !Sub "${ProjectName}-silver-${AWS::AccountId}"
+        "--GOLD_BUCKET": !Sub "${ProjectName}-gold-${AWS::AccountId}"
+        "--GLUE_DATABASE": !Ref GlueDatabase
+      MaxRetries: 0
+      NumberOfWorkers: 2
+      WorkerType: G.1X
+      Timeout: 15
+
+Outputs:
+  BronzeS3Bucket:
+    Value: !Ref BronzeBucket
+    Description: Bronze S3 Bucket name
+  SilverS3Bucket:
+    Value: !Ref SilverBucket
+    Description: Silver S3 Bucket name
+  GoldS3Bucket:
+    Value: !Ref GoldBucket
+    Description: Gold S3 Bucket name
+  YtExtractorLambdaName:
+    Value: !Ref YtExtractorLambda
+    Description: YouTube Extractor Lambda function name
+  KaggleEtlJobName:
+    Value: !Ref KaggleBronzeToSilverJob
+    Description: Kaggle ETL Glue Job name
+  GoldAggregationJobName:
+    Value: !Ref GoldAggregationJob
+    Description: Gold Aggregation Glue Job name

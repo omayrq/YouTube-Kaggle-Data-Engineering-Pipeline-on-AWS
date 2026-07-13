@@ -1,0 +1,76 @@
+{
+  "kind": "youtube#videoCategoryListResponse",
+  "etag": "\"ld9biwPecxgoXXt383jyPk94QWw/1v2mrzYSYGvQbOfB8q4FTihW7Y0\"",
+  "items": [
+    {
+      "kind": "youtube#videoCategory",
+      "etag": "\"ld9biwPecxgoXXt383jyPk94QWw/Xy1mB4_y4kiHLnlQDwcaN4-35p8\"",
+      "id": "1",
+      "snippet": {
+        "channelId": "UCBR8-g2vf9BEm8C__zSDFnw",
+        "title": "Film & Animation",
+        "assignable": true
+      }
+    },
+    {
+      "kind": "youtube#videoCategory",
+      "etag": "\"ld9biwPecxgoXXt383jyPk94QWw/Q2jZBPjBCFOgC36Wq4507m7ODAI\"",
+      "id": "10",
+      "snippet": {
+        "channelId": "UCBR8-g2vf9BEm8C__zSDFnw",
+        "title": "Music",
+        "assignable": true
+      }
+    },
+    {
+      "kind": "youtube#videoCategory",
+      "etag": "\"ld9biwPecxgoXXt383jyPk94QWw/nt13_DqgZ7s5X4Y1a2L1A6TAs5c\"",
+      "id": "20",
+      "snippet": {
+        "channelId": "UCBR8-g2vf9BEm8C__zSDFnw",
+        "title": "Gaming",
+        "assignable": true
+      }
+    },
+    {
+      "kind": "youtube#videoCategory",
+      "etag": "\"ld9biwPecxgoXXt383jyPk94QWw/b65xaf48p1208n3p2_z-29d38k\"",
+      "id": "22",
+      "snippet": {
+        "channelId": "UCBR8-g2vf9BEm8C__zSDFnw",
+        "title": "People & Blogs",
+        "assignable": true
+      }
+    },
+    {
+      "kind": "youtube#videoCategory",
+      "etag": "\"ld9biwPecxgoXXt383jyPk94QWw/n7s3_dqgZ7s5X4Y1a2L1A6TAs5d\"",
+      "id": "23",
+      "snippet": {
+        "channelId": "UCBR8-g2vf9BEm8C__zSDFnw",
+        "title": "Comedy",
+        "assignable": true
+      }
+    },
+    {
+      "kind": "youtube#videoCategory",
+      "etag": "\"ld9biwPecxgoXXt383jyPk94QWw/w5s3_dqgZ7s5X4Y1a2L1A6TAs5e\"",
+      "id": "24",
+      "snippet": {
+        "channelId": "UCBR8-g2vf9BEm8C__zSDFnw",
+        "title": "Entertainment",
+        "assignable": true
+      }
+    },
+    {
+      "kind": "youtube#videoCategory",
+      "etag": "\"ld9biwPecxgoXXt383jyPk94QWw/I3OfPrjSyJspU7N-KDatavKj7wA\"",
+      "id": "28",
+      "snippet": {
+        "channelId": "UCBR8-g2vf9BEm8C__zSDFnw",
+        "title": "Science & Technology",
+        "assignable": true
+      }
+    }
+  ]
+}
